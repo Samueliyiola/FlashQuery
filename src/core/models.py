@@ -20,6 +20,51 @@ class PlanNode:
     filter_condition: Optional[str] = None
     rows_removed_by_filter: Optional[int] = None
     child_nodes: List["PlanNode"] = field(default_factory=list)
+    exclusive_time_ms: Optional[float] = None
+    exclusive_cost: float = 0.0
+    time_pct: Optional[float] = None
+
+
+@dataclass
+class TableInfo:
+    """Facts about a table, read from PostgreSQL's system catalogs.
+
+    Used to ground suggestions in reality: don't propose an index that
+    already exists, or one on a column too repetitive to benefit.
+    """
+    table: str
+    # Planner's row estimate (pg_class.reltuples). None = never ANALYZEd.
+    row_count: Optional[int]
+    # Valid, non-partial indexes -> their columns in order, e.g.
+    # {"idx_orders_status": ["status"]}. Expression columns appear as "<expr>".
+    indexes: Dict[str, List[str]] = field(default_factory=dict)
+    # Estimated number of distinct values per column (always absolute,
+    # already converted from pg_stats' negative "fraction of rows" form).
+    distinct_values: Dict[str, float] = field(default_factory=dict)
+
+    def is_indexed(self, column: str) -> bool:
+        """True if some index has `column` as its FIRST column.
+
+        A B-Tree on (a, b) can serve lookups on `a`, but not on `b` alone,
+        so only the leading column counts.
+        """
+        return any(cols and cols[0] == column for cols in self.indexes.values())
+
+    def fraction_per_value(self, column: str) -> Optional[float]:
+        """Estimated fraction of the table matched by `column = <one value>`.
+
+        Computed as 1 / distinct values, assuming values are spread evenly:
+          status      (3 distinct)      -> 0.33   each value hits 1/3 of rows
+          customer_id (10,000 distinct) -> 0.0001 each value hits a few rows
+
+        This is what decides whether an index helps: an index is only
+        worth it when a lookup returns a SMALL slice of the table.
+        None if PostgreSQL has no statistics for the column yet.
+        """
+        distinct = self.distinct_values.get(column)
+        if not distinct:
+            return None
+        return min(1.0, 1.0 / distinct)
 
 
 @dataclass
@@ -47,6 +92,27 @@ class Candidate:
     reasoning: str
     confidence: Optional[float] = None
     source: Literal["rule", "llm"] = "rule"
+
+
+@dataclass
+class AnalysisResult:
+    """Everything one analysis run produces (Milestone 1: diagnose + suggest).
+
+    Created by src.core.pipeline.run_analysis(), displayed by the reporter,
+    and saved as a JSON run log. Lives in memory only; nothing is stored
+    in a database.
+    """
+    sql: str
+    query_type: Literal["read", "write", "unknown"]
+    raw_plan: Any                           # EXPLAIN JSON exactly as PostgreSQL returned it
+    nodes: List[PlanNode]                   # parsed plan, flat list
+    bottleneck_summary: str
+    tables: Dict[str, TableInfo]            # facts for every table the plan touches
+    diagnosis: Diagnosis
+    candidate: Optional[Candidate]          # None = no rule-based fix found
+    planning_time_ms: Optional[float] = None
+    execution_time_ms: Optional[float] = None  # None when ANALYZE was skipped
+    warnings: List[str] = field(default_factory=list)
 
 
 @dataclass

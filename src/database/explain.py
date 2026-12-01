@@ -1,77 +1,92 @@
 # src/database/explain.py
 """Capture PostgreSQL execution plans via EXPLAIN."""
 
-import json
-import re
 from typing import Literal
-
+import sqlparse
+from sqlparse.tokens import DDL, DML, Keyword, Literal as LiteralToken
 from psycopg import Connection
 
 
+# ============================================================
 # CONSTANTS
+# ============================================================
+
+MUTATION_KEYWORDS = {
+    "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE",
+    "DROP", "ALTER", "CREATE", "GRANT", "REVOKE",
+    # `SELECT ... INTO new_table` creates a table. PostgreSQL's read-only
+    # transaction check is SKIPPED for it when wrapped in EXPLAIN ANALYZE
+    # (verified on PG 16), so the classifier must catch it here.
+    "INTO",
+}
 
 READ_KEYWORDS = {"SELECT", "TABLE", "VALUES", "WITH", "SHOW", "EXPLAIN"}
-WRITE_KEYWORDS = {"INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE"}
 
 
+# ============================================================
 # QUERY CLASSIFICATION
-
-def _strip_leading_comments(sql: str) -> str:
-    """
-    Remove leading whitespace and comments from a SQL string.
-
-    Why: A user might send `-- find slow orders\\nSELECT ...`. If we
-    just split on whitespace, the first token would be `--`, not
-    `SELECT`, and classification would fail.
-
-    Handles:
-      - Line comments:  -- until end of line
-      - Block comments: /* ... */
-    """
-    # Remove leading whitespace
-    sql = sql.lstrip()
-
-    while True:
-        if sql.startswith("--"):
-            # Line comment: skip to next newline
-            newline = sql.find("\n")
-            if newline == -1:
-                return ""  # whole string was a comment
-            sql = sql[newline + 1:].lstrip()
-        elif sql.startswith("/*"):
-            # Block comment: skip to closing */
-            end = sql.find("*/")
-            if end == -1:
-                return ""  # unterminated comment
-            sql = sql[end + 2:].lstrip()
-        else:
-            return sql
-
+# ============================================================
 
 def _classify_query(sql: str) -> Literal["read", "write", "unknown"]:
     """
     Decide whether a SQL statement is safe to run with EXPLAIN ANALYZE.
 
-    Returns:
-        "read"    -> safe to ANALYZE
-        "write"   -> NOT safe to ANALYZE
-        "unknown" -> couldn't classify; caller should decide
+    Safety Rules:
+      1. Empty or whitespace-only -> "unknown"
+      2. Multiple statements -> rejected by caller (capture_plan)
+      3. Contains any DML/DDL mutation keyword (even inside CTEs/subqueries) -> "write"
+      4. Starts with a recognized read operation (SELECT, WITH, TABLE, etc.) -> "read"
+      5. Otherwise -> "unknown"
     """
-    cleaned = _strip_leading_comments(sql)
-    if not cleaned:
+    if not sql or not sql.strip():
         return "unknown"
 
-    # First token, uppercased
-    first_token = re.split(r"\s", cleaned, maxsplit=1)[0].upper()
+    parsed = sqlparse.parse(sql)
+    statements = [stmt for stmt in parsed if stmt.get_type() != "UNKNOWN" or stmt.tokens]
+    if not statements:
+        return "unknown"
 
-    if first_token in WRITE_KEYWORDS:
-        return "write"
-    if first_token in READ_KEYWORDS:
+    # Multiple statements cannot be safely analyzed together
+    if len(statements) > 1:
+        raise ValueError("Multiple SQL statements detected. FlashQuery only analyzes one query at a time for safety.")
+
+    stmt = statements[0]
+
+    # Check all flattened tokens for mutation keywords
+    # Ignore string literals, comments, and identifiers
+    for token in stmt.flatten():
+        # Skip string/number literals and comments
+        if token.ttype in (LiteralToken.String.Single, LiteralToken.String.Symbol,
+                           LiteralToken.Number.Integer, LiteralToken.Number.Float):
+            continue
+        if token.is_whitespace or "Comment" in str(token.ttype):
+            continue
+
+        token_upper = token.value.upper()
+        # If token is a keyword or DML/DDL token matching a mutation
+        if (token.is_keyword or token.ttype in (DML, DDL, Keyword)) and token_upper in MUTATION_KEYWORDS:
+            return "write"
+
+    # Identify the primary statement command (skip parentheses / whitespace / comments)
+    first_keyword = None
+    for token in stmt.flatten():
+        if token.is_whitespace or "Comment" in str(token.ttype):
+            continue
+        if token.value in ("(", ")", ";"):
+            continue
+        if token.is_keyword or token.ttype in (Keyword, DML):
+            first_keyword = token.value.upper()
+            break
+
+    if first_keyword in READ_KEYWORDS:
         return "read"
+
     return "unknown"
 
 
+# ============================================================
 # SQL BUILDING
+# ============================================================
 
 def _build_explain_sql(sql: str, query_type: Literal["read", "write", "unknown"]) -> str:
     """
@@ -83,18 +98,17 @@ def _build_explain_sql(sql: str, query_type: Literal["read", "write", "unknown"]
     if query_type == "read":
         options = "ANALYZE, BUFFERS, FORMAT JSON"
     else:
-        # write or unknown → estimates only, never execute
+        # write or unknown -> estimates only, never execute
         options = "BUFFERS, FORMAT JSON"
 
-    # Ensure the original SQL ends without a trailing semicolon,
-    # because we're going to wrap it. PostgreSQL rejects
-    # `EXPLAIN SELECT 1; ;`
+    # Ensure the original SQL ends without a trailing semicolon
     trimmed = sql.strip().rstrip(";")
-
     return f"EXPLAIN ({options}) {trimmed}"
 
 
+# ============================================================
 # PUBLIC API
+# ============================================================
 
 def capture_plan(conn: Connection, sql: str) -> dict:
     """
@@ -110,7 +124,7 @@ def capture_plan(conn: Connection, sql: str) -> dict:
 
     Raises:
         psycopg.Error  — if PostgreSQL rejects the EXPLAIN statement
-        ValueError     — if the SQL is empty
+        ValueError     — if the SQL is empty or contains multiple statements
     """
     if not sql or not sql.strip():
         raise ValueError("Empty SQL statement")
@@ -119,11 +133,20 @@ def capture_plan(conn: Connection, sql: str) -> dict:
     explain_sql = _build_explain_sql(sql, query_type)
 
     with conn.cursor() as cur:
+        # Defense-in-depth: EXPLAIN ANALYZE really executes the query, so make
+        # the *current* transaction read-only. This catches writes the
+        # classifier can't see (e.g. SELECT INTO, or functions with side effects).
+        # Note: `default_transaction_read_only` would only affect FUTURE
+        # transactions, which is why it must be `transaction_read_only` here.
+        if query_type == "read":
+            cur.execute("SET LOCAL transaction_read_only = on;")
+
         cur.execute(explain_sql)
         row = cur.fetchone()
 
-    # PostgreSQL returns one row with one JSON column.
-    # psycopg auto-parses JSON columns into Python lists/dicts.
+    if not row or not row[0]:
+        raise ValueError("PostgreSQL returned an empty EXPLAIN plan.")
+
     raw_plan = row[0]
 
     result = {

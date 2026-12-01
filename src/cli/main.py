@@ -1,9 +1,28 @@
 #!/usr/bin/env python3
 # src/cli/main.py
-"""CLI entry point for flashquery - AI-powered PostgreSQL query optimizer."""
+"""CLI entry point for flashquery - AI-powered PostgreSQL query optimizer.
+
+This layer stays thin on purpose: it gathers input, calls the pipeline,
+prints the report, and turns errors into readable messages. All the real
+work lives in src/core/pipeline.py so it can be tested without a terminal.
+"""
 
 import sys
+
 import click
+import psycopg
+
+from src.analyzer.reporter import format_report
+from src.core.config import config
+from src.core.pipeline import run_analysis, save_run_log
+
+
+def _fail(message: str, hint: str = "") -> None:
+    """Print an error (and optional hint) to stderr, then exit with code 1."""
+    click.secho(f"Error: {message}", fg="red", err=True)
+    if hint:
+        click.echo(hint, err=True)
+    sys.exit(1)
 
 
 @click.command(
@@ -23,113 +42,95 @@ import click
     "--use-llm",
     is_flag=True,
     default=False,
-    help="Engage LLM reasoning for complex query rewrites."
+    help="Engage LLM reasoning for complex query rewrites (coming in Milestone 3)."
 )
 @click.option(
     "--pr",
     is_flag=True,
     default=False,
-    help="Automatically open a GitHub PR with the validated index migration."
+    help="Open a GitHub PR with the validated index migration (coming in Milestone 4)."
 )
 @click.option(
     "--verbose", "-v",
     is_flag=True,
     default=False,
-    help="Print detailed execution plan JSON and timing statistics."
+    help="Print plan nodes, table facts and the raw execution plan JSON."
 )
 def main(query: str, file: str, use_llm: bool, pr: bool, verbose: bool):
     """
     Main CLI entry point for flashquery.
-    
+
     Resolves SQL input from one of three sources:
     1. Direct --query string
     2. --file path to .sql file
     3. stdin (piped input)
     """
-    
+
     # STEP 1: RESOLVE SQL INPUT
     target_sql = None
-    
+
     if query:
-        # Direct query string provided
         target_sql = query.strip()
-        if verbose:
-            click.echo(f"Query from --query flag")
-    
     elif file:
-        # Read from file
         try:
             with open(file, "r", encoding="utf-8") as f:
                 target_sql = f.read().strip()
-            if verbose:
-                click.echo(f"Query from --file: {file}")
         except Exception as e:
-            click.secho(f"Error reading file: {e}", fg="red", err=True)
-            sys.exit(1)
-    
+            _fail(f"could not read file: {e}")
     elif not sys.stdin.isatty():
         # Input was piped in: e.g. cat query.sql | flashquery
         target_sql = sys.stdin.read().strip()
-        if verbose:
-            click.echo("📥 Query from stdin (piped input)")
-    
+
     # STEP 2: VALIDATE INPUT
     if not target_sql:
-        click.secho("Error: No SQL query provided.", fg="red", err=True)
-        click.echo("\n Provide a query via -q, -f, or stdin:")
-        click.echo('flashquery -q "SELECT * FROM orders WHERE customer_id = 42000"')
-        click.echo('flashquery -f ./queries/slow.sql')
-        click.echo('cat query.sql | flashquery')
-        sys.exit(1)
-    
-    # STEP 3: VALIDATE FLAG COMBINATIONS
-    # --pr doesn't make sense without an optimization
-    # For now, we'll just warn. Later this will be handled by the engine.
-    if pr and not use_llm:
-        click.secho("Warning: --pr without --use-llm will only use rule-based optimizations.", fg="yellow")
-        click.echo("For complex rewrites, consider adding --use-llm.\n")
-    
-    # STEP 4: DISPLAY RUN METADATA
-    click.secho("\n flashquery analyzer initializing...", fg="cyan", bold=True)
-    
-    if verbose:
-        click.echo(f"• LLM Mode:   {'Enabled' if use_llm else 'Disabled (Rule-based)'}")
-        click.echo(f"• Create PR:  {'Yes' if pr else 'No'}")
-        # Show query preview (truncate if too long)
-        query_preview = target_sql[:80] + "..." if len(target_sql) > 80 else target_sql
-        click.echo(f"• Query:      {query_preview}")
-    else:
-        click.echo(f"• Query length: {len(target_sql)} characters")
-    
-    click.echo()
-    
-    # STEP 5: CALL THE ENGINE (COMING NEXT)
-    click.secho("✓ Target query loaded successfully.", fg="green")
-    click.echo("🔄 Connecting to PostgreSQL engine...")
-    
-    # TODO: In the next phase, we'll call:
-    # from src.core.pipeline import run_optimization
-    # result = run_optimization(
-    #     sql=target_sql,
-    #     use_llm=use_llm,
-    #     create_pr=pr,
-    #     verbose=verbose
-    # )
-    # 
-    # if result.success:
-    #     click.secho(f"\n✅ Optimization complete!", fg="green")
-    #     click.echo(f"   Before: {result.before_ms}ms → After: {result.after_ms}ms")
-    #     click.echo(f"   Improvement: {result.improvement_pct}%")
-    #     if result.pr_url:
-    #         click.echo(f"   PR: {result.pr_url}")
-    #     sys.exit(0)
-    # else:
-    #     click.secho(f"\n❌ Optimization failed: {result.error}", fg="red", err=True)
-    #     sys.exit(1)
-    
-    click.echo("\n📝 This is a placeholder. The core engine is coming next!")
-    click.echo("   Coming soon: Database connection → EXPLAIN analysis → Optimization")
-    
+        _fail(
+            "no SQL query provided.",
+            "\nProvide a query via -q, -f, or stdin:\n"
+            '  flashquery -q "SELECT * FROM orders WHERE customer_id = 42000"\n'
+            "  flashquery -f ./queries/slow.sql\n"
+            "  cat query.sql | flashquery",
+        )
+
+    # STEP 3: VALIDATE CONFIGURATION (fail early, before touching the database)
+    try:
+        config.validate()
+    except ValueError as e:
+        _fail(str(e), "Check your .env file (see .env.example).")
+
+    # Flags for features that don't exist yet: say so instead of silently ignoring them
+    if use_llm:
+        click.secho("Note: --use-llm is not implemented yet (Milestone 3); using rules only.", fg="yellow")
+    if pr:
+        click.secho("Note: --pr is not implemented yet (Milestone 4); no PR will be opened.", fg="yellow")
+
+    click.secho("\nflashquery: analyzing query...", fg="cyan", bold=True)
+
+    # STEP 4: RUN THE PIPELINE
+    try:
+        result = run_analysis(target_sql)
+    except ValueError as e:
+        # Our own safety checks (empty SQL, multiple statements)
+        _fail(str(e))
+    except psycopg.OperationalError as e:
+        _fail(
+            f"database problem: {str(e).strip().splitlines()[0]}",
+            f"Is PostgreSQL running at {config.db_host}:{config.db_port}? "
+            "Start the lab with: docker compose up -d",
+        )
+    except psycopg.Error as e:
+        # PostgreSQL rejected the query itself (syntax error, unknown table, ...)
+        _fail(f"PostgreSQL rejected the query: {str(e).strip().splitlines()[0]}")
+
+    # STEP 5: SHOW THE REPORT
+    click.echo(format_report(result, verbose=verbose))
+
+    # STEP 6: SAVE THE RUN LOG (a failure here must not hide the result)
+    try:
+        log_path = save_run_log(result, config.log_dir)
+        click.echo(f"Run log: {log_path}")
+    except OSError as e:
+        click.secho(f"Warning: could not save run log: {e}", fg="yellow", err=True)
+
     sys.exit(0)
 
 

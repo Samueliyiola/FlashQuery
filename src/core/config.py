@@ -1,9 +1,20 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from dotenv import load_dotenv #To load environment variables from a .env file
 
 # Load environment variables from a .env file into the process environment
 load_dotenv()
+
+# The flashquery/ folder (this file is flashquery/src/core/config.py)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _project_path(value: str) -> str:
+    """Resolve a relative path against the project folder, not the current
+    directory, so `flashquery` writes to the same place wherever it's run."""
+    path = Path(value)
+    return str(path if path.is_absolute() else PROJECT_ROOT / path)
 
 
 @dataclass
@@ -38,7 +49,7 @@ class Config:
 
     # LOGGING CONFIGURATION
     log_level: str = os.getenv("LOG_LEVEL", "INFO")
-    log_dir: str = os.getenv("LOG_DIR", "logs")
+    log_dir: str = _project_path(os.getenv("LOG_DIR", "logs"))
 
 
     # BENCHMARK
