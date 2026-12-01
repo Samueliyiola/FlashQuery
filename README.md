@@ -1,2 +1,2 @@
 # FlashQuery
-Automated PostgreSQL Query Optimization &amp; Validation
+Automated PostgreSQL Query Optimization &amp; Validation Multi Agent
