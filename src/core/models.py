@@ -2,7 +2,7 @@
 """Data models (dataclasses) used throughout the application."""
 
 from dataclasses import dataclass, field
-from typing import Optional, List, Literal, Dict, Any
+from typing import Any, Dict, List, Literal, Optional
 
 
 @dataclass

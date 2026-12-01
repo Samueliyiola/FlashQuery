@@ -1,15 +1,15 @@
 # src/analyzer/engine.py
 """Rule-based analysis engine orchestrating deterministic optimization rules."""
 
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Any, Dict, List, Optional, Tuple
 
-from src.core.models import Candidate, Diagnosis, PlanNode, TableInfo
 from src.analyzer.rules import (
+    NestedLoopUnindexedInnerRule,
     OptimizationRule,
     SeqScanRule,
-    NestedLoopUnindexedInnerRule,
     StaleStatisticsRule,
 )
+from src.core.models import Candidate, Diagnosis, PlanNode, TableInfo
 
 
 class AnalyzerEngine:

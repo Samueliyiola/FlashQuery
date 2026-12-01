@@ -1,7 +1,8 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from dotenv import load_dotenv #To load environment variables from a .env file
+
+from dotenv import load_dotenv  #To load environment variables from a .env file
 
 # Load environment variables from a .env file into the process environment
 load_dotenv()

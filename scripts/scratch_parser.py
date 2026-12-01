@@ -1,11 +1,10 @@
 # scripts/scratch_parser.py
 """Throwaway script to eyeball the parser on a real query."""
 
+from src.analyzer.engine import analyze_bottleneck
 from src.database.connection import get_connection
 from src.database.explain import capture_plan
 from src.database.plan_parser import analyze_plan
-from src.analyzer.engine import analyze_bottleneck
-
 
 sql = "SELECT * FROM orders WHERE customer_id = 9323"
 

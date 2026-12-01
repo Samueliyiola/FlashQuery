@@ -59,6 +59,19 @@ target-version = ['py311']
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["venv"]
+
+[tool.ruff.lint]
+# Pinned explicitly so CI results don't change when ruff updates its defaults.
+# Focus: real bugs, not style churn.
+#   F  = pyflakes (unused imports, undefined names)
+#   E4/E7/E9 = import, statement and syntax errors
+#   B  = bugbear (common bug patterns)
+#   I  = import sorting (auto-fixable)
+select = ["E4", "E7", "E9", "F", "B", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.mypy]
 python_version = "3.11"

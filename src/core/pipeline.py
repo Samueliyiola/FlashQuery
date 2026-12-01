@@ -20,10 +20,9 @@ from psycopg import Connection
 from src.analyzer.engine import analyze_bottleneck
 from src.core.models import AnalysisResult, TableInfo
 from src.database.connection import get_connection
-from src.database.explain import capture_plan
+from src.database.explain import capture_plan, validate_sql
 from src.database.plan_parser import analyze_plan, relations_in_plan
 from src.database.schema_inspector import inspect_table
-
 
 # ============================================================
 # RUN ANALYSIS
@@ -39,6 +38,9 @@ def run_analysis(sql: str, conn: Optional[Connection] = None) -> AnalysisResult:
         ValueError     -- empty SQL, or multiple statements
         psycopg.Error  -- can't connect, or PostgreSQL rejects the query
     """
+    # Reject bad input BEFORE connecting: fails fast even if the DB is down
+    validate_sql(sql)
+
     if conn is not None:
         return _run(conn, sql)
     with get_connection() as own_conn:
