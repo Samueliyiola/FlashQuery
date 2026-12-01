@@ -21,7 +21,9 @@ def _build_conninfo(
         f"dbname={dbname} "
         f"user={user} "
         f"password={password} "
-        f"sslmode={sslmode}"
+        f"sslmode={sslmode} "
+        # Fail fast with a clear error instead of hanging when the DB is down
+        f"connect_timeout=5"
     )
 
 

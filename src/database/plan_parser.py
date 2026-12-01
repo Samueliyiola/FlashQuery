@@ -65,6 +65,22 @@ def _walk_plan(json_node: Dict[str, Any], nodes: List[PlanNode]) -> PlanNode:
         child_node = _walk_plan(child_json, nodes)
         node.child_nodes.append(child_node)
 
+    # Calculate exclusive time & cost:
+    # In PostgreSQL, actual_total_time_ms is average time per loop.
+    # Total elapsed time for this node + children = actual_total_time_ms * actual_loops.
+    if node.actual_total_time_ms is not None:
+        loops = node.actual_loops if node.actual_loops is not None else 1
+        node_inclusive_time = node.actual_total_time_ms * loops
+        children_inclusive_time = sum(
+            (c.actual_total_time_ms or 0.0) * (c.actual_loops or 1)
+            for c in node.child_nodes
+            if c.actual_total_time_ms is not None
+        )
+        node.exclusive_time_ms = round(max(0.0, node_inclusive_time - children_inclusive_time), 3)
+
+    children_cost = sum(c.total_cost for c in node.child_nodes)
+    node.exclusive_cost = round(max(0.0, node.total_cost - children_cost), 2)
+
     # Add this node to the flat list AFTER its children.
     # Leaves end up earlier in the list, which matches the intuition
     # that leaves are where time is usually spent.
@@ -99,7 +115,17 @@ def parse_plan(raw_json: Any) -> List[PlanNode]:
         raise ValueError("EXPLAIN output missing 'Plan' key")
 
     nodes: List[PlanNode] = []
-    _walk_plan(root, nodes)
+    root_node = _walk_plan(root, nodes)
+
+    # Compute percentage of total query execution time across nodes
+    if root_node.actual_total_time_ms is not None:
+        root_loops = root_node.actual_loops if root_node.actual_loops is not None else 1
+        total_query_time = root_node.actual_total_time_ms * root_loops
+        if total_query_time > 0:
+            for node in nodes:
+                if node.exclusive_time_ms is not None:
+                    node.time_pct = round((node.exclusive_time_ms / total_query_time) * 100.0, 1)
+
     return nodes
 
 
@@ -109,24 +135,38 @@ def parse_plan(raw_json: Any) -> List[PlanNode]:
 
 def identify_bottleneck(nodes: List[PlanNode]) -> Optional[PlanNode]:
     """
-    Return the node that consumed the most time.
+    Return the node that consumed the most exclusive time (or cost if unmeasured).
 
-    Uses `actual_total_time_ms` when available (EXPLAIN ANALYZE was run).
-    Falls back to `total_cost` when only estimates are available
-    (write queries or plain EXPLAIN).
-
-    Returns None if there are no nodes.
+    In PostgreSQL plans, parent time is cumulative (includes all children).
+    Therefore, the true bottleneck is the node with the highest *exclusive* time,
+    or highest *exclusive* cost.
     """
     if not nodes:
         return None
 
-    # Prefer measured time. Filter out nodes without it.
-    with_time = [n for n in nodes if n.actual_total_time_ms is not None]
+    # Prefer measured exclusive time.
+    with_time = [n for n in nodes if n.exclusive_time_ms is not None]
     if with_time:
-        return max(with_time, key=lambda n: n.actual_total_time_ms)
+        return max(with_time, key=lambda n: n.exclusive_time_ms or 0.0)
 
-    # Fall back to cost estimates.
+    # Fall back to exclusive cost estimates.
+    with_cost = [n for n in nodes if n.exclusive_cost > 0]
+    if with_cost:
+        return max(with_cost, key=lambda n: n.exclusive_cost)
+
     return max(nodes, key=lambda n: n.total_cost)
+
+
+def relations_in_plan(nodes: List[PlanNode]) -> List[str]:
+    """Names of all tables the plan touches, in first-seen order.
+
+    Tells the pipeline which tables to run the schema inspector on.
+    """
+    seen: List[str] = []
+    for node in nodes:
+        if node.relation_name and node.relation_name not in seen:
+            seen.append(node.relation_name)
+    return seen
 
 
 # ============================================================
@@ -137,7 +177,7 @@ def summarize_node(node: PlanNode) -> str:
     """
     Produce a one-line human-readable summary of a plan node.
 
-    Example: "Seq Scan on orders (5,000,000 rows scanned, 45.79 ms)"
+    Example: "Seq Scan on orders (100,000 rows, 45.79 ms exclusive, 94.2% of query)"
     """
     parts = [node.node_type]
     if node.relation_name:
@@ -145,12 +185,24 @@ def summarize_node(node: PlanNode) -> str:
 
     details = []
     if node.actual_rows is not None:
-        details.append(f"{node.actual_rows:,} rows")
+        loops = node.actual_loops or 1
+        total_rows = node.actual_rows * loops
+        if loops > 1:
+            details.append(f"{total_rows:,} rows across {loops} loops")
+        else:
+            details.append(f"{total_rows:,} rows")
     elif node.plan_rows:
         details.append(f"~{node.plan_rows:,} rows estimated")
 
-    if node.actual_total_time_ms is not None:
+    if node.exclusive_time_ms is not None:
+        time_str = f"{node.exclusive_time_ms:.2f} ms exclusive"
+        if node.time_pct is not None:
+            time_str += f", {node.time_pct:.1f}% of query"
+        details.append(time_str)
+    elif node.actual_total_time_ms is not None:
         details.append(f"{node.actual_total_time_ms:.2f} ms")
+    elif node.exclusive_cost > 0:
+        details.append(f"cost={node.exclusive_cost:.1f}")
 
     if details:
         return f"{' '.join(parts)} ({', '.join(details)})"
