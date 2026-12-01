@@ -2,6 +2,7 @@
 """Unit tests for query safety and classification."""
 
 import pytest
+
 from src.database.explain import _classify_query, capture_plan
 
 

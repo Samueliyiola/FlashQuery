@@ -2,8 +2,8 @@
 """Unit tests for plan parsing and bottleneck detection using mock EXPLAIN plans."""
 
 import pytest
-from src.database.plan_parser import parse_plan, identify_bottleneck, analyze_plan
 
+from src.database.plan_parser import analyze_plan, parse_plan
 
 MOCK_PLAN_SIMPLE_SEQ_SCAN = [
     {

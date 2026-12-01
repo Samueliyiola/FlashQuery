@@ -6,7 +6,6 @@ import pytest
 from src.database.explain import capture_plan
 from src.database.schema_inspector import absolute_distinct, inspect_table
 
-
 # ------------------------------------------------------------
 # explain.py safety, end to end
 # ------------------------------------------------------------

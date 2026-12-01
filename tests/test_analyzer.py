@@ -1,9 +1,9 @@
 # tests/test_analyzer.py
 """Unit tests for deterministic rule-based analysis engine."""
 
-from src.core.models import PlanNode, TableInfo
 from src.analyzer.engine import AnalyzerEngine
-from src.analyzer.predicate_parser import extract_filter_columns, classify_predicate_columns
+from src.analyzer.predicate_parser import classify_predicate_columns, extract_filter_columns
+from src.core.models import PlanNode, TableInfo
 
 
 def test_predicate_column_extraction():

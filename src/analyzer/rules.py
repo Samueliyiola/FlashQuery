@@ -4,9 +4,8 @@
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Tuple
 
-from src.core.models import Candidate, Diagnosis, PlanNode, TableInfo
 from src.analyzer.predicate_parser import classify_predicate_columns, extract_filter_columns
-
+from src.core.models import Candidate, Diagnosis, PlanNode, TableInfo
 
 # Table name -> facts from src.database.schema_inspector.inspect_table().
 # Optional everywhere: without it, rules still work but can't rule out

@@ -2,10 +2,11 @@
 """Capture PostgreSQL execution plans via EXPLAIN."""
 
 from typing import Literal
-import sqlparse
-from sqlparse.tokens import DDL, DML, Keyword, Literal as LiteralToken
-from psycopg import Connection
 
+import sqlparse
+from psycopg import Connection
+from sqlparse.tokens import DDL, DML, Keyword
+from sqlparse.tokens import Literal as LiteralToken
 
 # ============================================================
 # CONSTANTS
@@ -109,6 +110,20 @@ def _build_explain_sql(sql: str, query_type: Literal["read", "write", "unknown"]
 # ============================================================
 # PUBLIC API
 # ============================================================
+
+def validate_sql(sql: str) -> None:
+    """Reject input FlashQuery will never analyze, without touching the database.
+
+    Call this before opening a connection: unsafe input should fail fast
+    with a clear message, even when the database is down.
+
+    Raises:
+        ValueError -- if the SQL is empty or contains multiple statements
+    """
+    if not sql or not sql.strip():
+        raise ValueError("Empty SQL statement")
+    _classify_query(sql)  # raises ValueError on multiple statements
+
 
 def capture_plan(conn: Connection, sql: str) -> dict:
     """

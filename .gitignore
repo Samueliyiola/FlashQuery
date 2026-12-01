@@ -45,7 +45,7 @@ pgdata/
 
 # PROJECT GENERATED FILES
 
-data/
+
 logs/
 *.log
 reports/

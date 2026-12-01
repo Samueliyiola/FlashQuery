@@ -19,7 +19,6 @@ from psycopg import Connection
 
 from src.core.models import TableInfo
 
-
 _ROW_COUNT_SQL = """
 SELECT c.reltuples::bigint
 FROM pg_class c

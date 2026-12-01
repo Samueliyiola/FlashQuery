@@ -1,10 +1,9 @@
 # src/database/plan_parser.py
 """Parse PostgreSQL EXPLAIN (FORMAT JSON) output into structured nodes."""
 
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from src.core.models import PlanNode
-
 
 # ============================================================
 # JSON FIELD MAPPING
