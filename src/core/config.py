@@ -30,8 +30,14 @@ class Config:
 
 
     # DOCKER SANDBOX(FOR TESTING FIXES BEFORE RECOMMENDING TO USE IN PRODUCTION)
+    # The ONLY database FlashQuery is allowed to run suggested SQL on.
+    # Defaults match the postgres-sandbox service in docker-compose.yml.
     sandbox_image: str = os.getenv("SANDBOX_IMAGE", "flashquery-postgres-sandbox:latest")
+    sandbox_host: str = os.getenv("SANDBOX_HOST", "localhost")
     sandbox_port: int = int(os.getenv("SANDBOX_PORT", 5433))
+    sandbox_db: str = os.getenv("SANDBOX_DB", "sandboxdb")
+    sandbox_user: str = os.getenv("SANDBOX_USER", "postgres")
+    sandbox_password: str = os.getenv("SANDBOX_PASSWORD", "")
 
 
     # FOR LLM USED IN PHASE 3

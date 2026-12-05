@@ -35,6 +35,11 @@ jobs:
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_SSLMODE: disable
+      SANDBOX_HOST: localhost
+      SANDBOX_PORT: "5433"
+      SANDBOX_DB: sandboxdb
+      SANDBOX_USER: postgres
+      SANDBOX_PASSWORD: postgres
       # Database tests must FAIL, not skip, if the DB didn't come up
       FLASHQUERY_REQUIRE_DB: "1"
 
@@ -58,8 +63,8 @@ jobs:
       # Builds docker/Dockerfile.postgres, the same image used locally
       # (PostgreSQL 16 + HypoPG + pg_stat_statements), and waits for the
       # healthcheck to pass.
-      - name: Start PostgreSQL lab database
-        run: docker compose up -d --wait postgres-lab
+      - name: Start PostgreSQL lab and sandbox databases
+        run: docker compose up -d --wait postgres-lab postgres-sandbox
 
       - name: Load seed data
         run: >
@@ -71,4 +76,4 @@ jobs:
 
       - name: Show database logs (only if something failed)
         if: failure()
-        run: docker compose logs postgres-lab
+        run: docker compose logs postgres-lab postgres-sandbox
