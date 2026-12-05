@@ -72,3 +72,9 @@ Desktop.ini
 *.backup
 *.pid
 .lock
+
+
+# PERSONAL NOTES (kept local, not pushed)
+
+FLOWCHART.txt
+TICKETS.md
