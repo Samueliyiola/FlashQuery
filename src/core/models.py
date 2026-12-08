@@ -116,6 +116,14 @@ class AnalysisResult:
 
 
 @dataclass
+class SyncResult:
+    """Outcome of copying the lab into the sandbox (src/sandbox/sync.py)."""
+    tables: Dict[str, int]      # "public.orders" -> exact row count (verified equal to the lab)
+    index_count: int            # indexes copied, across all tables
+    duration_s: float           # wall-clock time for copy + ANALYZE + verification
+
+
+@dataclass
 class BenchmarkResult:
     """Result of running a benchmark."""
     mode: Literal["fast", "full"]

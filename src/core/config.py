@@ -39,6 +39,13 @@ class Config:
     sandbox_user: str = os.getenv("SANDBOX_USER", "postgres")
     sandbox_password: str = os.getenv("SANDBOX_PASSWORD", "")
 
+    # SANDBOX DATA SYNC (copy lab -> sandbox, see src/sandbox/sync.py)
+    # The copy runs INSIDE the sandbox container, so it reaches the lab by its
+    # name on the Docker network, not by localhost:<port> as seen from this PC.
+    sandbox_container: str = os.getenv("SANDBOX_CONTAINER", "pg_optimizer_sandbox")
+    lab_host_for_sandbox: str = os.getenv("LAB_HOST_FOR_SANDBOX", "postgres-lab")
+    lab_port_for_sandbox: int = int(os.getenv("LAB_PORT_FOR_SANDBOX", "5432"))
+
 
     # FOR LLM USED IN PHASE 3
     llm_provider: str = os.getenv("LLM_PROVIDER", "groq")

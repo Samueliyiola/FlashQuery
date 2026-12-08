@@ -22,13 +22,18 @@ def _reachable(connect) -> "str | None":
         return str(e).strip().splitlines()[0]
 
 
-def _live_connection(connect, unavailable_reason, name):
-    """Yield a connection, or skip (locally) / fail (CI) if the DB is down."""
+def _require(unavailable_reason, name):
+    """Skip (locally) or fail (CI) if a database is down."""
     if unavailable_reason is not None:
         message = f"{name} database not available: {unavailable_reason}"
         if REQUIRE_DB:
             pytest.fail(message)
         pytest.skip(message)
+
+
+def _live_connection(connect, unavailable_reason, name):
+    """Yield a connection, or skip (locally) / fail (CI) if the DB is down."""
+    _require(unavailable_reason, name)
 
     ctx = connect()
     conn = ctx.__enter__()
@@ -63,3 +68,14 @@ def db_conn(db_available):
 def sandbox_conn(sandbox_available):
     """A live connection to the sandbox database (start it: docker compose up -d)."""
     yield from _live_connection(get_sandbox_connection, sandbox_available, "Sandbox")
+
+
+@pytest.fixture
+def both_dbs(db_available, sandbox_available):
+    """Require lab AND sandbox, WITHOUT holding a connection open.
+
+    For tests that run a sync: the sync drops and recreates sandbox tables,
+    and an open connection holding a lock on them would make it wait forever.
+    """
+    _require(db_available, "Lab")
+    _require(sandbox_available, "Sandbox")
