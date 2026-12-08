@@ -125,15 +125,31 @@ def require_marked_sandbox(conn: Connection) -> None:
         )
 
 
-def mark_sandbox(cfg: Config = config) -> None:
-    """Label the sandbox database. Only ever reaches it via the guarded connection."""
+def _set_sandbox_comment(cfg: Config, comment: "str | None") -> None:
+    """Set (or clear, with None) the sandbox database's comment."""
     with get_sandbox_connection(cfg) as conn, conn.cursor() as cur:
         # COMMENT ON DATABASE needs the name as an identifier, not a parameter
         cur.execute(
             sql.SQL("COMMENT ON DATABASE {} IS {}").format(
-                sql.Identifier(cfg.sandbox_db), sql.Literal(SANDBOX_MARKER)
+                sql.Identifier(cfg.sandbox_db),
+                sql.Literal(comment) if comment is not None else sql.SQL("NULL"),
             )
         )
+
+
+def mark_sandbox(cfg: Config = config) -> None:
+    """Label the sandbox database. Only ever reaches it via the guarded connection.
+
+    The sync (src/sandbox/sync.py) applies the label only after a verified
+    copy, so "labelled" means "this is the sandbox AND it holds a good copy".
+    """
+    _set_sandbox_comment(cfg, SANDBOX_MARKER)
+
+
+def unmark_sandbox(cfg: Config = config) -> None:
+    """Remove the label. Called at the start of a sync: until the new copy is
+    verified, the sandbox must not be used for validation."""
+    _set_sandbox_comment(cfg, None)
 
 
 # ============================================================
