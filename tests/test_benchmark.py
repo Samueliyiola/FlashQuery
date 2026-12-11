@@ -6,7 +6,6 @@ import pytest
 from src.database.plan_parser import plan_shape
 from src.sandbox.benchmark import BenchmarkError, benchmark, coefficient_of_variation
 from src.sandbox.manager import SANDBOX_MARKER, SandboxError, get_sandbox_connection
-from src.sandbox.sync import ensure_sandbox_ready
 
 SQL = "SELECT * FROM orders WHERE customer_id = 4200"
 
@@ -168,12 +167,6 @@ def test_plan_shape_summarizes_structure():
 # ------------------------------------------------------------
 # Live: the real sandbox
 # ------------------------------------------------------------
-
-@pytest.fixture
-def ready_sandbox(both_dbs):
-    """Sandbox holding a verified copy of the lab (copies it if needed)."""
-    ensure_sandbox_ready()
-
 
 def test_live_benchmark(ready_sandbox):
     with get_sandbox_connection() as conn:
