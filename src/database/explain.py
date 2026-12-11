@@ -125,6 +125,18 @@ def validate_sql(sql: str) -> None:
     _classify_query(sql)  # raises ValueError on multiple statements
 
 
+def classify_query(sql: str) -> Literal["read", "write", "unknown"]:
+    """Public entry point to the read/write classifier (see _classify_query).
+
+    Used by other modules (e.g. the sandbox benchmark) that must refuse
+    anything that isn't a plain read.
+
+    Raises:
+        ValueError -- if the SQL contains multiple statements
+    """
+    return _classify_query(sql)
+
+
 def capture_plan(conn: Connection, sql: str) -> dict:
     """
     Run EXPLAIN on `sql` and return the parsed plan.

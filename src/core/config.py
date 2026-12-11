@@ -69,6 +69,9 @@ class Config:
     # BENCHMARK
     benchmark_trials: int = int(os.getenv("BENCHMARK_TRIALS", "5"))
     benchmark_warmup: int = int(os.getenv("BENCHMARK_WARMUP", "2"))
+    # Max time for ONE run of the query; a slower query is reported as
+    # "too slow to benchmark" instead of blocking the tool.
+    benchmark_timeout_ms: int = int(os.getenv("BENCHMARK_TIMEOUT_MS", "30000"))
 
 
 

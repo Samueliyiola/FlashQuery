@@ -125,14 +125,23 @@ class SyncResult:
 
 @dataclass
 class BenchmarkResult:
-    """Result of running a benchmark."""
-    mode: Literal["fast", "full"]
-    execution_time_ms: float
-    cold_cache_ms: Optional[float] = None
-    warm_cache_ms: Optional[float] = None
-    trials: Optional[List[float]] = None
-    median_ms: Optional[float] = None
-    variance: Optional[float] = None
+    """How long a query takes, measured reliably (src/sandbox/benchmark.py).
+
+    All times are PostgreSQL's own "Execution Time" (inside the server, no
+    network/Python overhead), from warm runs only: warm-up runs are excluded.
+    """
+    sql: str
+    trials_ms: List[float]      # EVERY measured run, in order (kept for analysis / the paper)
+    median_ms: float            # the headline number: robust to one odd run
+    min_ms: float
+    max_ms: float
+    cv: float                   # coefficient of variation = stdev / mean (0.05 = runs vary ~5%)
+    stable: bool                # cv within the limit -> safe to compare
+    plan_shape: str             # e.g. "Seq Scan on orders" (from the last run)
+    plan_changed: bool          # True if PostgreSQL used different plans across runs
+    warmup_runs: int            # how many runs were discarded before measuring
+    raw_plan: Any = None        # last run's full EXPLAIN JSON (Ticket 8 checks index usage)
+    warnings: List[str] = field(default_factory=list)
 
 
 @dataclass

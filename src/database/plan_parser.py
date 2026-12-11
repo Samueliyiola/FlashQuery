@@ -156,6 +156,38 @@ def identify_bottleneck(nodes: List[PlanNode]) -> Optional[PlanNode]:
     return max(nodes, key=lambda n: n.total_cost)
 
 
+def plan_shape(raw_json: Any) -> str:
+    """A short text summary of a plan's structure, ignoring timings and costs.
+
+    Two runs with the same shape used the same strategy; different shapes
+    mean PostgreSQL switched plans. Examples:
+        "Seq Scan on orders"
+        "Bitmap Heap Scan on orders -> Bitmap Index Scan using idx_orders_status"
+        "Gather -> Parallel Seq Scan on orders"
+
+    Nodes are listed parent-first (pre-order), joined by " -> ".
+    """
+    outer = raw_json[0] if isinstance(raw_json, list) and raw_json else raw_json
+    root = (outer or {}).get("Plan")
+    if not root:
+        return ""
+
+    parts: List[str] = []
+
+    def walk(node: Dict[str, Any]) -> None:
+        label = node.get("Node Type", "Unknown")
+        if node.get("Relation Name"):
+            label += f" on {node['Relation Name']}"
+        if node.get("Index Name"):
+            label += f" using {node['Index Name']}"
+        parts.append(label)
+        for child in node.get("Plans", []):
+            walk(child)
+
+    walk(root)
+    return " -> ".join(parts)
+
+
 def relations_in_plan(nodes: List[PlanNode]) -> List[str]:
     """Names of all tables the plan touches, in first-seen order.
 
