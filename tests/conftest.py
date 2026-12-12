@@ -7,6 +7,7 @@ import pytest
 
 from src.database.connection import get_connection
 from src.sandbox.manager import get_sandbox_connection
+from src.sandbox.sync import ensure_sandbox_ready
 
 # In CI the databases MUST be there: a missing DB should fail the run, not
 # quietly skip the most important tests and still show green.
@@ -79,3 +80,9 @@ def both_dbs(db_available, sandbox_available):
     """
     _require(db_available, "Lab")
     _require(sandbox_available, "Sandbox")
+
+
+@pytest.fixture
+def ready_sandbox(both_dbs):
+    """Sandbox holding a verified copy of the lab (copies it if needed)."""
+    ensure_sandbox_ready()

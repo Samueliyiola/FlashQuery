@@ -188,6 +188,29 @@ def plan_shape(raw_json: Any) -> str:
     return " -> ".join(parts)
 
 
+def indexes_in_plan(raw_json: Any) -> List[str]:
+    """Names of every index the plan uses, in first-seen order.
+
+    Answers "did PostgreSQL actually use the index we just created?"
+    (src/sandbox/fix_validator.py). Works on the raw EXPLAIN JSON, so it
+    sees nodes the parsed PlanNode doesn't keep, like Bitmap Index Scan.
+    """
+    outer = raw_json[0] if isinstance(raw_json, list) and raw_json else raw_json
+    root = (outer or {}).get("Plan")
+    found: List[str] = []
+
+    def walk(node: Dict[str, Any]) -> None:
+        name = node.get("Index Name")
+        if name and name not in found:
+            found.append(name)
+        for child in node.get("Plans", []):
+            walk(child)
+
+    if root:
+        walk(root)
+    return found
+
+
 def relations_in_plan(nodes: List[PlanNode]) -> List[str]:
     """Names of all tables the plan touches, in first-seen order.
 

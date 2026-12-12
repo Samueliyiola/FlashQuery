@@ -73,6 +73,11 @@ class Config:
     # "too slow to benchmark" instead of blocking the tool.
     benchmark_timeout_ms: int = int(os.getenv("BENCHMARK_TIMEOUT_MS", "30000"))
 
+    # FIX VALIDATION (src/sandbox/fix_validator.py)
+    # Max time to build the candidate index in the sandbox. Building an index
+    # reads the whole table, so this is more generous than one query run.
+    index_build_timeout_ms: int = int(os.getenv("INDEX_BUILD_TIMEOUT_MS", "120000"))
+
 
 
     # FUNCTION TO VALIDATE IF ALL CONFIG VALUES ARE PRESENT AND NOT EMPTY

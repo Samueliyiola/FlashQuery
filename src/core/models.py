@@ -145,6 +145,37 @@ class BenchmarkResult:
 
 
 @dataclass
+class ValidationResult:
+    """Verdict on one candidate fix, tried in the sandbox (src/sandbox/fix_validator.py).
+
+    status:
+      "accepted"        -- proven faster: index used, clear win, ranges separated
+      "rejected"        -- tried (or refused) and NOT good enough; reason_code says why
+      "cannot_validate" -- this fix/query can't be measured here; not a judgement on it
+
+    reason_code (None when accepted) is stable and machine-readable: the
+    Milestone 3 LLM gets it back as feedback, and the paper counts by it.
+      not_allowed, fix_failed, index_not_used, not_faster, ranges_overlap,
+      not_a_read_query, query_too_slow, analyze_not_measurable
+    """
+    fix_sql: str
+    status: Literal["accepted", "rejected", "cannot_validate"]
+    reason_code: Optional[str]
+    message: str                                # human-readable explanation
+    before: Optional[BenchmarkResult] = None    # None if we never got to measure
+    after: Optional[BenchmarkResult] = None
+    improvement_pct: Optional[float] = None     # median: (before - after) / before * 100
+    speedup: Optional[float] = None             # median: before / after, e.g. 224.0
+    index_used: bool = False
+    index_size_bytes: Optional[int] = None      # disk space the index would take
+    warnings: List[str] = field(default_factory=list)
+
+    @property
+    def accepted(self) -> bool:
+        return self.status == "accepted"
+
+
+@dataclass
 class RegressionCheck:
     """Result of HypoPG regression check."""
     passed: bool
