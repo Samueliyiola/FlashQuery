@@ -14,7 +14,7 @@ import psycopg
 
 from src.analyzer.reporter import format_report
 from src.core.config import config
-from src.core.pipeline import run_analysis, save_run_log
+from src.core.pipeline import run_analysis, save_run_log, validate_candidate
 
 
 def _fail(message: str, hint: str = "") -> None:
@@ -51,12 +51,25 @@ def _fail(message: str, hint: str = "") -> None:
     help="Open a GitHub PR with the validated index migration (coming in Milestone 4)."
 )
 @click.option(
+    "--no-validate",
+    is_flag=True,
+    default=False,
+    help="Skip testing the suggested fix in the sandbox (diagnosis only, faster)."
+)
+@click.option(
+    "--sync-sandbox",
+    is_flag=True,
+    default=False,
+    help="Re-copy the lab into the sandbox before validating (use after changing the lab)."
+)
+@click.option(
     "--verbose", "-v",
     is_flag=True,
     default=False,
     help="Print plan nodes, table facts and the raw execution plan JSON."
 )
-def main(query: str, file: str, use_llm: bool, pr: bool, verbose: bool):
+def main(query: str, file: str, use_llm: bool, pr: bool, no_validate: bool,
+         sync_sandbox: bool, verbose: bool):
     """
     Main CLI entry point for flashquery.
 
@@ -91,7 +104,9 @@ def main(query: str, file: str, use_llm: bool, pr: bool, verbose: bool):
             "  cat query.sql | flashquery",
         )
 
-    # STEP 3: VALIDATE CONFIGURATION (fail early, before touching the database)
+    # STEP 3: VALIDATE OPTIONS AND CONFIGURATION (fail early, before touching the database)
+    if no_validate and sync_sandbox:
+        _fail("--sync-sandbox has no effect with --no-validate; use one or the other.")
     try:
         config.validate()
     except ValueError as e:
@@ -121,10 +136,24 @@ def main(query: str, file: str, use_llm: bool, pr: bool, verbose: bool):
         # PostgreSQL rejected the query itself (syntax error, unknown table, ...)
         _fail(f"PostgreSQL rejected the query: {str(e).strip().splitlines()[0]}")
 
-    # STEP 5: SHOW THE REPORT
+    # STEP 5: VALIDATE THE FIX IN THE SANDBOX (Milestone 2)
+    # Never fatal: if the sandbox is down, the diagnosis is still shown and
+    # the report says why the fix wasn't validated.
+    if no_validate:
+        result.validation_skipped = "validation was turned off (--no-validate)"
+    elif result.candidate is not None:
+        click.secho(
+            "flashquery: testing the fix in the sandbox (before -> apply -> after -> undo)...",
+            fg="cyan",
+        )
+        validate_candidate(result, force_sync=sync_sandbox)
+    else:
+        validate_candidate(result)   # records "nothing to validate"
+
+    # STEP 6: SHOW THE REPORT
     click.echo(format_report(result, verbose=verbose))
 
-    # STEP 6: SAVE THE RUN LOG (a failure here must not hide the result)
+    # STEP 7: SAVE THE RUN LOG (a failure here must not hide the result)
     try:
         log_path = save_run_log(result, config.log_dir)
         click.echo(f"Run log: {log_path}")

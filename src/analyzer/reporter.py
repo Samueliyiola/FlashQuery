@@ -10,10 +10,16 @@ import json
 import textwrap
 from typing import List
 
-from src.core.models import AnalysisResult
+from src.core.models import AnalysisResult, BenchmarkResult
 
 _WIDTH = 78
 _INDENT = "    "
+
+_VERDICTS = {
+    "accepted": "ACCEPTED",
+    "rejected": "REJECTED",
+    "cannot_validate": "COULD NOT VALIDATE",
+}
 
 
 def _wrap(text: str) -> str:
@@ -23,6 +29,62 @@ def _wrap(text: str) -> str:
 def _preview(sql: str, limit: int = 70) -> str:
     one_line = " ".join(sql.split())
     return one_line if len(one_line) <= limit else one_line[: limit - 3] + "..."
+
+
+def _ms(value: float) -> str:
+    # Sub-millisecond times need the extra digit: 0.048 ms, not 0.05 ms
+    return f"{value:.2f} ms" if value >= 1 else f"{value:.3f} ms"
+
+
+def _benchmark_lines(label: str, b: BenchmarkResult) -> List[str]:
+    return [
+        f"{_INDENT}{label:<8}median {_ms(b.median_ms)}  "
+        f"(range {_ms(b.min_ms)} - {_ms(b.max_ms)}, {len(b.trials_ms)} runs)",
+        f"{_INDENT}{'':<8}plan: {b.plan_shape}",
+    ]
+
+
+def _validation_lines(result: AnalysisResult) -> List[str]:
+    """The verdict on the suggested fix, or WHY there isn't one.
+
+    An unproven fix must never look proven: anything short of ACCEPTED
+    ends with advice not to apply it blindly.
+    """
+    v = result.validation
+    if v is None:
+        reason = result.validation_skipped or "validation did not run"
+        return [
+            textwrap.fill(
+                f"NOTE: Not validated: {reason}.", width=_WIDTH,
+                initial_indent="  ", subsequent_indent="        ",
+            ),
+            "        Benchmark this on a copy of the database before applying it.",
+        ]
+
+    code = f" ({v.reason_code})" if v.reason_code else ""
+    lines = [f"  VALIDATION (sandbox): {_VERDICTS.get(v.status, v.status.upper())}{code}"]
+    lines.append(_wrap(v.message))
+    if v.before is not None or v.after is not None:
+        lines.append("")
+    if v.before is not None:
+        lines.extend(_benchmark_lines("Before", v.before))
+    if v.after is not None:
+        lines.extend(_benchmark_lines("After", v.after))
+    for warning in v.warnings:
+        lines.append(_wrap(f"WARNING: {warning}"))
+    if result.sync is not None:
+        lines.append(
+            f"{_INDENT}(The sandbox was first re-copied from the lab: "
+            f"{len(result.sync.tables)} tables in {result.sync.duration_s:.1f} s.)"
+        )
+
+    if v.status == "rejected":
+        lines.append("")
+        lines.append(_wrap("Do not apply this fix: it did not prove itself in the sandbox."))
+    elif v.status == "cannot_validate":
+        lines.append("")
+        lines.append(_wrap("Benchmark this on a copy of the database before applying it."))
+    return lines
 
 
 def format_report(result: AnalysisResult, verbose: bool = False) -> str:
@@ -67,8 +129,7 @@ def format_report(result: AnalysisResult, verbose: bool = False) -> str:
         lines.append("  WHY")
         lines.append(_wrap(c.reasoning))
         lines.append("")
-        lines.append("  NOTE: Not validated yet. Benchmark this on a copy of the database")
-        lines.append("        before applying it (sandbox validation arrives in Milestone 2).")
+        lines.extend(_validation_lines(result))
     else:
         lines.append("  NO RULE-BASED FIX FOUND")
         lines.append(_wrap(d.suggested_fix_description))
