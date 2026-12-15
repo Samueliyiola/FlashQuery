@@ -1,28 +1,38 @@
 # src/core/pipeline.py
 """The core pipeline: connects the layers into one run.
 
-    SQL ─▶ capture_plan ─▶ analyze_plan ─▶ inspect_table ─▶ rules ─▶ AnalysisResult
-          (explain.py)    (plan_parser)   (schema_inspector) (analyzer)
+  1. run_analysis()        (lab, read-only)                       Milestone 1
+     SQL -> capture_plan -> analyze_plan -> inspect_table -> rules -> AnalysisResult
+           (explain.py)     (plan_parser)   (schema_inspector) (analyzer)
 
-The CLI calls run_analysis(); later milestones extend this file:
-  Milestone 2 adds sandbox validation after the rules,
-  Milestone 3 adds the LLM propose -> validate -> retry loop.
+  2. validate_candidate()  (sandbox)                              Milestone 2
+     ensure sandbox has a copy -> validate_fix(candidate) -> result.validation
+
+The CLI calls both; Milestone 3 turns step 2 into the LLM's
+propose -> validate -> retry loop.
 """
 
 import json
+import subprocess
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import psycopg
 from psycopg import Connection
 
 from src.analyzer.engine import analyze_bottleneck
-from src.core.models import AnalysisResult, TableInfo
+from src.core.config import PROJECT_ROOT, config
+from src.core.models import AnalysisResult, TableInfo, ValidationResult
 from src.database.connection import get_connection
 from src.database.explain import capture_plan, validate_sql
 from src.database.plan_parser import analyze_plan, relations_in_plan
 from src.database.schema_inspector import inspect_table
+from src.sandbox.benchmark import MAX_CV, NOISE_FLOOR_MS
+from src.sandbox.fix_validator import MIN_IMPROVEMENT, validate_fix
+from src.sandbox.manager import SandboxError, get_sandbox_connection
+from src.sandbox.sync import ensure_sandbox_ready, sync_sandbox
 
 # ============================================================
 # RUN ANALYSIS
@@ -87,12 +97,105 @@ def _run(conn: Connection, sql: str) -> AnalysisResult:
         planning_time_ms=outer.get("Planning Time"),
         execution_time_ms=outer.get("Execution Time"),
         warnings=warnings,
+        postgres_version=_format_version(conn.info.server_version),
     )
+
+
+def _format_version(server_version: int) -> str:
+    """PostgreSQL reports its version as one number: 160004 -> "16.4"."""
+    return f"{server_version // 10000}.{server_version % 10000}"
+
+
+def _first_line(error: Exception) -> str:
+    text = str(error).strip()
+    return text.splitlines()[0] if text else type(error).__name__
+
+
+# ============================================================
+# VALIDATE (Milestone 2)
+# ============================================================
+
+def validate_candidate(result: AnalysisResult, force_sync: bool = False) -> AnalysisResult:
+    """Try the suggested fix in the sandbox; fills in result.validation.
+
+    Never fails the run: if the sandbox can't be used, the diagnosis is
+    still worth showing, so the reason goes into result.validation_skipped
+    instead. Returns the same (updated) result, for convenience.
+
+    force_sync: re-copy the lab even if the sandbox already holds a copy.
+    Needed after the lab changes: ensure_sandbox_ready() only notices a
+    sandbox that is empty or unlabelled (e.g. wiped by a restart).
+    """
+    if result.candidate is None:
+        result.validation_skipped = "no fix was suggested, so there is nothing to validate"
+        return result
+
+    try:
+        result.sync = sync_sandbox() if force_sync else ensure_sandbox_ready()
+        with get_sandbox_connection() as conn:
+            result.validation = validate_fix(conn, result.sql, result.candidate.sql)
+    except (SandboxError, psycopg.OperationalError) as e:
+        # Unsafe/missing config, Docker or container down, failed copy...
+        result.validation_skipped = f"the sandbox is unavailable ({_first_line(e)})"
+    except psycopg.Error as e:
+        # The sandbox works, but PostgreSQL refused something during the test
+        result.validation_skipped = f"the sandbox test failed ({_first_line(e)})"
+    return result
 
 
 # ============================================================
 # RUN LOG
 # ============================================================
+
+def _git_state() -> Dict[str, Any]:
+    """Which version of FlashQuery produced this run (None if git isn't available)."""
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=PROJECT_ROOT, capture_output=True,
+            text=True, timeout=5, check=True,
+        ).stdout.strip()
+
+    try:
+        return {
+            "commit": git("rev-parse", "--short", "HEAD"),
+            # True = code differs from that commit, so the commit alone doesn't reproduce it
+            "uncommitted_changes": bool(git("status", "--porcelain", "--untracked-files=no")),
+        }
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": None, "uncommitted_changes": None}
+
+
+def run_environment(result: AnalysisResult) -> Dict[str, Any]:
+    """Everything needed to reproduce or compare this run later (and for the paper).
+
+    Thresholds change as the project evolves (MAX_CV went 10% -> 25% in
+    Ticket 7): without them, an old log can't be interpreted.
+    """
+    return {
+        "flashquery": _git_state(),
+        "postgres_version": result.postgres_version,
+        "thresholds": {
+            "min_improvement": MIN_IMPROVEMENT,
+            "max_cv": MAX_CV,
+            "noise_floor_ms": NOISE_FLOOR_MS,
+            "benchmark_trials": config.benchmark_trials,
+            "benchmark_warmup": config.benchmark_warmup,
+            "benchmark_timeout_ms": config.benchmark_timeout_ms,
+            "index_build_timeout_ms": config.index_build_timeout_ms,
+        },
+    }
+
+
+def _validation_to_dict(validation: Optional[ValidationResult]) -> Optional[Dict[str, Any]]:
+    """Every trial time is kept; the benchmarks' full plans are dropped (plan_shape
+    already says which plan ran, and the main raw_plan is logged separately)."""
+    if validation is None:
+        return None
+    data = asdict(validation)
+    for side in ("before", "after"):
+        if data[side] is not None:
+            data[side].pop("raw_plan", None)
+    return data
 
 def result_to_dict(result: AnalysisResult) -> Dict[str, Any]:
     """Convert a result into plain JSON-friendly data.
@@ -114,8 +217,12 @@ def result_to_dict(result: AnalysisResult) -> Dict[str, Any]:
         "bottleneck": result.bottleneck_summary,
         "diagnosis": diagnosis,
         "candidate": asdict(result.candidate) if result.candidate else None,
+        "validation": _validation_to_dict(result.validation),
+        "validation_skipped": result.validation_skipped,
+        "sandbox_sync": asdict(result.sync) if result.sync else None,
         "tables": {name: asdict(info) for name, info in result.tables.items()},
         "warnings": result.warnings,
+        "environment": run_environment(result),
         "raw_plan": result.raw_plan,
     }
 

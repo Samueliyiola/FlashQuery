@@ -96,11 +96,11 @@ class Candidate:
 
 @dataclass
 class AnalysisResult:
-    """Everything one analysis run produces (Milestone 1: diagnose + suggest).
+    """Everything one run produces: diagnose + suggest (M1), validate (M2).
 
-    Created by src.core.pipeline.run_analysis(), displayed by the reporter,
-    and saved as a JSON run log. Lives in memory only; nothing is stored
-    in a database.
+    Created by src.core.pipeline.run_analysis(), completed by
+    validate_candidate(), displayed by the reporter, and saved as a JSON
+    run log. Lives in memory only; nothing is stored in a database.
     """
     sql: str
     query_type: Literal["read", "write", "unknown"]
@@ -113,6 +113,14 @@ class AnalysisResult:
     planning_time_ms: Optional[float] = None
     execution_time_ms: Optional[float] = None  # None when ANALYZE was skipped
     warnings: List[str] = field(default_factory=list)
+    postgres_version: Optional[str] = None     # e.g. "16.4" (lab server), for reproducibility
+
+    # Filled in by validate_candidate() (Milestone 2). Exactly one of
+    # `validation` / `validation_skipped` is set once it has run.
+    # (Quoted names: those classes are defined further down this file.)
+    validation: Optional["ValidationResult"] = None
+    validation_skipped: Optional[str] = None   # WHY no validation ran, e.g. "sandbox unavailable: ..."
+    sync: Optional["SyncResult"] = None        # set if the sandbox was (re)copied first
 
 
 @dataclass
