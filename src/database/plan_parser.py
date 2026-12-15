@@ -188,6 +188,17 @@ def plan_shape(raw_json: Any) -> str:
     return " -> ".join(parts)
 
 
+def plan_total_cost(raw_json: Any) -> Optional[float]:
+    """The planner's total estimated cost for the whole query (the root node's
+    "Total Cost"). Abstract units, not milliseconds: only meaningful when
+    comparing two plans of the same query. None if the plan has no root."""
+    outer = raw_json[0] if isinstance(raw_json, list) and raw_json else raw_json
+    root = (outer or {}).get("Plan")
+    if not root or root.get("Total Cost") is None:
+        return None
+    return float(root["Total Cost"])
+
+
 def indexes_in_plan(raw_json: Any) -> List[str]:
     """Names of every index the plan uses, in first-seen order.
 

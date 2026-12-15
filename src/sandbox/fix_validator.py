@@ -6,6 +6,8 @@ sandbox and returns a verdict backed by measurements:
 
     1. Allow-list   is the fix SQL a shape we know how to try safely?
     2. Sandbox      labelled sandbox only, everything in ONE transaction
+    2b. Pre-check   would the planner even use it? (HypoPG, nothing built;
+                    hypothetical.py, Ticket 10) No -> reject right away
     3. Before       benchmark the query as it is            (benchmark.py)
     4. Apply        CREATE INDEX ...; ANALYZE <table>
     5. After        benchmark again; did the plan use the new index?
@@ -30,10 +32,11 @@ from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from src.core.config import config
-from src.core.models import BenchmarkResult, ValidationResult
+from src.core.models import BenchmarkResult, HypotheticalResult, ValidationResult
 from src.database.explain import classify_query, validate_sql
 from src.database.plan_parser import indexes_in_plan
 from src.sandbox.benchmark import BenchmarkError, benchmark
+from src.sandbox.hypothetical import hypopg_available, hypothetical_check
 from src.sandbox.manager import require_marked_sandbox
 
 # An index must make the median at least this much faster to be accepted.
@@ -311,6 +314,42 @@ def _try_fix(conn: Connection, query_sql: str, fix_sql: str, fix: ParsedFix) -> 
     """Steps 2-7. Runs inside the transaction validate_fix will roll back."""
     require_marked_sandbox(conn)
 
+    # 2b. Quick planner check (Ticket 10): would PostgreSQL even use this
+    # index? Milliseconds, nothing built. If not, skip the expensive part.
+    hypothetical: Optional[HypotheticalResult] = None
+    warnings: List[str] = []
+    if config.hypopg_precheck:
+        if hypopg_available(conn):
+            try:
+                hypothetical = hypothetical_check(conn, query_sql, fix.sql)
+            except psycopg.Error as e:
+                # e.g. unknown column: the real CREATE INDEX would fail the same way
+                return ValidationResult(
+                    fix_sql=fix_sql, status="rejected", reason_code="fix_failed",
+                    message=f"The fix failed in the sandbox (planner check): {_first_line(e)}",
+                )
+            if not hypothetical.would_use:
+                return ValidationResult(
+                    fix_sql=fix_sql, status="rejected", reason_code="index_not_used",
+                    hypothetical=hypothetical,
+                    message="PostgreSQL's planner would not use this index (checked with a "
+                            "hypothetical index; no real index was built). It would still "
+                            f"choose: {hypothetical.plan_shape}.",
+                )
+        else:
+            warnings.append(
+                "HypoPG is not installed in the sandbox, so the quick planner check "
+                "was skipped (the index was built and measured directly)."
+            )
+
+    result = _measure_fix(conn, query_sql, fix_sql, fix)
+    result.hypothetical = hypothetical
+    result.warnings = warnings + result.warnings
+    return result
+
+
+def _measure_fix(conn: Connection, query_sql: str, fix_sql: str, fix: ParsedFix) -> ValidationResult:
+    """The real test (Ticket 8): before -> build -> after -> decide."""
     # 3. Before
     try:
         before = benchmark(conn, query_sql)

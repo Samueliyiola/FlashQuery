@@ -153,6 +153,22 @@ class BenchmarkResult:
 
 
 @dataclass
+class HypotheticalResult:
+    """The planner's opinion of an index that was never built (src/sandbox/hypothetical.py).
+
+    From HypoPG + plain EXPLAIN: ESTIMATES only (costs are the planner's
+    abstract units, not milliseconds). A cheap filter in front of the real
+    build-and-benchmark, never a replacement for it.
+    """
+    would_use: bool                         # did the hypothetical index appear in the plan?
+    index_name: str                         # HypoPG's name for it, e.g. "<13625>btree_orders_customer_id"
+    cost_before: Optional[float]            # plan's total estimated cost without the index
+    cost_after: Optional[float]             # ...and with it
+    plan_shape: str                         # plan chosen WITH the hypothetical index
+    estimated_size_bytes: Optional[int]     # HypoPG's size estimate (was 2.5x too high in testing)
+
+
+@dataclass
 class ValidationResult:
     """Verdict on one candidate fix, tried in the sandbox (src/sandbox/fix_validator.py).
 
@@ -176,6 +192,7 @@ class ValidationResult:
     speedup: Optional[float] = None             # median: before / after, e.g. 224.0
     index_used: bool = False
     index_size_bytes: Optional[int] = None      # disk space the index would take
+    hypothetical: Optional[HypotheticalResult] = None   # HypoPG pre-check (Ticket 10), if it ran
     warnings: List[str] = field(default_factory=list)
 
     @property
