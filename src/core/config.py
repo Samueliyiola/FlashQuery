@@ -77,6 +77,10 @@ class Config:
     # Max time to build the candidate index in the sandbox. Building an index
     # reads the whole table, so this is more generous than one query run.
     index_build_timeout_ms: int = int(os.getenv("INDEX_BUILD_TIMEOUT_MS", "120000"))
+    # Ask the planner (via a HypoPG hypothetical index) whether it would use
+    # the index BEFORE building it for real. Off = always build and measure
+    # (useful to measure what the pre-check saves, or wrongly rejects).
+    hypopg_precheck: bool = os.getenv("HYPOPG_PRECHECK", "true").strip().lower() in ("1", "true", "yes")
 
 
 

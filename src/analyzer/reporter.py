@@ -10,7 +10,7 @@ import json
 import textwrap
 from typing import List
 
-from src.core.models import AnalysisResult, BenchmarkResult
+from src.core.models import AnalysisResult, BenchmarkResult, HypotheticalResult
 
 _WIDTH = 78
 _INDENT = "    "
@@ -34,6 +34,23 @@ def _preview(sql: str, limit: int = 70) -> str:
 def _ms(value: float) -> str:
     # Sub-millisecond times need the extra digit: 0.048 ms, not 0.05 ms
     return f"{value:.2f} ms" if value >= 1 else f"{value:.3f} ms"
+
+
+def _size(num_bytes: int) -> str:
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    return f"{num_bytes / 1024:.0f} kB"
+
+
+def _hypothetical_text(h: HypotheticalResult) -> str:
+    """One line on the HypoPG pre-check. Costs are planner units, not ms."""
+    verdict = "would use the index" if h.would_use else "would NOT use the index"
+    parts = [f"Planner check (HypoPG): {verdict}"]
+    if h.cost_before is not None and h.cost_after is not None:
+        parts.append(f"est. cost {h.cost_before:,.0f} -> {h.cost_after:,.0f}")
+    if h.estimated_size_bytes:
+        parts.append(f"est. size {_size(h.estimated_size_bytes)}")
+    return "; ".join(parts) + "."
 
 
 def _benchmark_lines(label: str, b: BenchmarkResult) -> List[str]:
@@ -64,6 +81,8 @@ def _validation_lines(result: AnalysisResult) -> List[str]:
     code = f" ({v.reason_code})" if v.reason_code else ""
     lines = [f"  VALIDATION (sandbox): {_VERDICTS.get(v.status, v.status.upper())}{code}"]
     lines.append(_wrap(v.message))
+    if v.hypothetical is not None:
+        lines.append(_wrap(_hypothetical_text(v.hypothetical)))
     if v.before is not None or v.after is not None:
         lines.append("")
     if v.before is not None:

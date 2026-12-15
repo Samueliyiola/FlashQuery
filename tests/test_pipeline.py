@@ -18,6 +18,7 @@ from src.core.models import (
     BenchmarkResult,
     Candidate,
     Diagnosis,
+    HypotheticalResult,
     PlanNode,
     SyncResult,
     TableInfo,
@@ -167,6 +168,25 @@ def test_report_shows_rejection_with_reason_and_warning(sample_result):
     )
     text = format_report(sample_result)
     assert "VALIDATION (sandbox): REJECTED (index_not_used)" in text
+    assert "Do not apply this fix" in text
+
+
+def test_report_shows_planner_check(sample_result):
+    sample_result.validation = ValidationResult(
+        fix_sql="CREATE INDEX idx_orders_total ON orders (total)",
+        status="rejected", reason_code="index_not_used",
+        message="PostgreSQL's planner would not use this index (no real index was built).",
+        hypothetical=HypotheticalResult(
+            would_use=False, index_name="<13625>btree_orders_total",
+            cost_before=2053.0, cost_after=2053.0, plan_shape="Seq Scan on orders",
+            estimated_size_bytes=2_318_336,
+        ),
+    )
+    text = format_report(sample_result)
+    assert "Planner check (HypoPG): would NOT use the index" in text
+    assert "est. cost 2,053 -> 2,053" in text
+    assert "est. size 2.2 MB" in text
+    assert "Before" not in text                         # nothing was built or measured
     assert "Do not apply this fix" in text
 
 

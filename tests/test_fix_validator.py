@@ -6,8 +6,10 @@ import statistics
 import pytest
 from psycopg.pq import TransactionStatus
 
+from src.core.config import config
 from src.core.models import BenchmarkResult
 from src.database.plan_parser import indexes_in_plan
+from src.sandbox import fix_validator
 from src.sandbox.fix_validator import (
     FixNotAllowed,
     check_fix_sql,
@@ -201,21 +203,58 @@ def test_live_good_index_is_accepted_and_undone(ready_sandbox):
     assert r.speedup > 1 and r.improvement_pct >= 20
     assert r.index_size_bytes > 0
     assert not left_behind                       # the rollback removed it
+    assert r.hypothetical is not None and r.hypothetical.would_use   # T10 pre-check passed first
 
 
-def test_live_useless_index_is_rejected(ready_sandbox):
-    """total > 10 matches ~98% of rows: PostgreSQL rightly keeps the Seq Scan."""
+USELESS_QUERY = "SELECT * FROM orders WHERE total > 10"      # ~98% of rows: Seq Scan stays cheaper
+USELESS_FIX = "CREATE INDEX fq_val_total ON orders (total)"
+
+
+def test_live_useless_index_is_rejected_by_the_planner_check(ready_sandbox):
+    """Ticket 10: rejected in milliseconds, before any real index is built."""
     with get_sandbox_connection() as conn:
-        r = validate_fix(
-            conn,
-            "SELECT * FROM orders WHERE total > 10",
-            "CREATE INDEX fq_val_total ON orders (total)",
-        )
+        r = validate_fix(conn, USELESS_QUERY, USELESS_FIX)
         left_behind = _index_exists(conn, "fq_val_total")
 
     assert (r.status, r.reason_code) == ("rejected", "index_not_used"), r.message
+    assert "no real index was built" in r.message
+    assert r.hypothetical is not None and not r.hypothetical.would_use
+    assert r.before is None and r.after is None  # the expensive part never ran
     assert not r.index_used
     assert not left_behind
+
+
+def test_live_useless_index_rejected_by_measurement_when_precheck_off(ready_sandbox, monkeypatch):
+    """With the pre-check off, the Ticket 8 path (build + measure) still catches it."""
+    monkeypatch.setattr(config, "hypopg_precheck", False)
+    with get_sandbox_connection() as conn:
+        r = validate_fix(conn, USELESS_QUERY, USELESS_FIX)
+
+    assert (r.status, r.reason_code) == ("rejected", "index_not_used"), r.message
+    assert r.hypothetical is None
+    assert r.before is not None and r.after is not None
+
+
+def test_live_missing_hypopg_skips_precheck_with_warning(ready_sandbox, monkeypatch):
+    monkeypatch.setattr(fix_validator, "hypopg_available", lambda conn: False)
+    with get_sandbox_connection() as conn:
+        r = validate_fix(conn, SQL, GOOD_FIX)
+
+    assert r.status == "accepted", r.message     # the real test still runs
+    assert r.hypothetical is None
+    assert any("HypoPG is not installed" in w for w in r.warnings)
+
+
+def test_live_unknown_column_fails_at_the_planner_check(ready_sandbox):
+    with get_sandbox_connection() as conn:
+        r = validate_fix(conn, SQL, "CREATE INDEX fq_val_bad ON orders (no_such_column)")
+        with conn.cursor() as cur:               # connection still healthy
+            cur.execute("SELECT 1")
+            assert cur.fetchone()[0] == 1
+
+    assert (r.status, r.reason_code) == ("rejected", "fix_failed")
+    assert "planner check" in r.message and "no_such_column" in r.message
+    assert r.before is None
 
 
 def test_live_failing_fix_is_rejected_and_connection_stays_usable(ready_sandbox):
