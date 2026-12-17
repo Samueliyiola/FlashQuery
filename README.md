@@ -37,14 +37,50 @@ $ flashquery -q "SELECT * FROM orders WHERE customer_id = 4200"
 
 ## How it works
 
-```
-                 LAB database (read-only)                 SANDBOX database (disposable copy)
-                 ------------------------                 ----------------------------------
-your query --> 1. DIAGNOSE                          --> 2. VERIFY
-                  EXPLAIN ANALYZE in a read-only          planner check with a hypothetical index (HypoPG)
-                  transaction; find the slowest step;     benchmark before -> CREATE INDEX -> benchmark after
-                  read table statistics; rules            decide -> ROLLBACK (the index never survives)
-                  suggest a fix                      --> 3. REPORT + JSON run log
+```mermaid
+flowchart LR
+    Q(["Slow SQL query"])
+
+    subgraph LAB["1 · DIAGNOSE (lab database, read-only)"]
+        direction TB
+        E["EXPLAIN ANALYZE<br/>in a read-only transaction"]
+        B["Find the slowest step<br/>in the plan"]
+        S["Read table statistics<br/>rows · indexes · distinct values"]
+        R["Rules suggest a fix<br/>CREATE INDEX ..."]
+        E --> B --> S --> R
+    end
+
+    subgraph SANDBOX["2 · VERIFY (sandbox, a disposable verified copy)"]
+        direction TB
+        H{{"Planner check (HypoPG)<br/>would it use the index?"}}
+        M["Benchmark before<br/>build the index<br/>benchmark after<br/>one transaction, always rolled back"]
+        D{{"Index used?<br/>At least 20% faster?<br/>Ranges separated?"}}
+        A(["ACCEPTED"])
+        X(["REJECTED<br/>+ reason code"])
+        H -->|yes| M --> D
+        D -->|all yes| A
+        D -->|any no| X
+        H -->|"no (nothing built)"| X
+    end
+
+    L[("3 · Report<br/>+ JSON run log")]
+
+    Q --> LAB --> SANDBOX --> L
+
+    classDef lab fill:#dbeafe,stroke:#2563eb,color:#0f172a
+    classDef sand fill:#dcfce7,stroke:#16a34a,color:#0f172a
+    classDef check fill:#fef9c3,stroke:#ca8a04,color:#0f172a
+    classDef ok fill:#bbf7d0,stroke:#15803d,color:#14532d,font-weight:bold
+    classDef bad fill:#fecaca,stroke:#dc2626,color:#7f1d1d,font-weight:bold
+    classDef io fill:#f1f5f9,stroke:#475569,color:#0f172a
+    class E,B,S,R lab
+    class M sand
+    class H,D check
+    class A ok
+    class X bad
+    class Q,L io
+    style LAB fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    style SANDBOX fill:#f0fdf4,stroke:#16a34a,color:#14532d
 ```
 
 1. **Diagnose (lab, read-only).** FlashQuery asks PostgreSQL how it runs the
