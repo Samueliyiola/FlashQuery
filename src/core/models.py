@@ -95,6 +95,42 @@ class Candidate:
 
 
 @dataclass
+class LLMResponse:
+    """One reply from the LLM, plus the evidence the paper needs (Ticket 11).
+
+    Produced by src.llm.client (or the fake in src.llm.fake); the agent loop
+    (M3) stores one per attempt in the run log.
+
+    Timing is split on purpose:
+      latency_s = how long the successful request took (FlashQuery's real cost)
+      wait_s    = everything before it: pauses for rate limits and provider
+                  errors, plus failed attempts. Caused by the provider, so it
+                  must not be counted as the cost of the method (RQ4).
+    """
+    text: str                        # the reply ("" if the model returned nothing)
+    model: str                       # the model that answered, as reported by the provider
+    provider: str
+    input_tokens: Optional[int]
+    output_tokens: Optional[int]     # includes reasoning tokens on reasoning models
+    latency_s: float
+    wait_s: float = 0.0
+    retries: int = 0
+    finish_reason: Optional[str] = None   # "stop" = finished, "length" = cut off at max_tokens
+    reasoning_tokens: Optional[int] = None
+    # The optional settings actually sent (max_tokens, temperature, seed,
+    # reasoning_effort): needed to reproduce the call.
+    settings: Dict[str, Any] = field(default_factory=dict)
+    # Rate-limit headers from the reply (e.g. x-ratelimit-remaining-tokens),
+    # when the provider sends them.
+    rate_limits: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def truncated(self) -> bool:
+        """True if the reply was cut off by max_tokens (so it's incomplete)."""
+        return self.finish_reason == "length"
+
+
+@dataclass
 class AnalysisResult:
     """Everything one run produces: diagnose + suggest (M1), validate (M2).
 

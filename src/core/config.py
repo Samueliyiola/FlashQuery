@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv  #To load environment variables from a .env file
 
@@ -16,6 +17,17 @@ def _project_path(value: str) -> str:
     directory, so `flashquery` writes to the same place wherever it's run."""
     path = Path(value)
     return str(path if path.is_absolute() else PROJECT_ROOT / path)
+
+
+def _optional_float(value: Optional[str]) -> Optional[float]:
+    """Empty setting -> None ("don't send it"), otherwise a number."""
+    value = (value or "").strip()
+    return float(value) if value else None
+
+
+def _optional_int(value: Optional[str]) -> Optional[int]:
+    value = (value or "").strip()
+    return int(value) if value else None
 
 
 @dataclass
@@ -47,11 +59,27 @@ class Config:
     lab_port_for_sandbox: int = int(os.getenv("LAB_PORT_FOR_SANDBOX", "5432"))
 
 
-    # FOR LLM USED IN PHASE 3
-    llm_provider: str = os.getenv("LLM_PROVIDER", "groq")
+    # LLM (Milestone 3, src/llm/client.py)
+    # Any provider that speaks the OpenAI-compatible chat format works.
+    # LLM_PROVIDER picks a preset address (groq, openai, openrouter, ollama);
+    # LLM_BASE_URL overrides it (any other compatible provider: use "custom").
+    llm_provider: str = os.getenv("LLM_PROVIDER", "groq").strip().lower()
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "").strip()
     llm_api_key: str = os.getenv("LLM_API_KEY", "")
-    llm_model: str = os.getenv("LLM_MODEL", "")
-    llm_max_tokens: int = int(os.getenv("LLM_MAX_TOKENS", 500))
+    llm_model: str = os.getenv("LLM_MODEL", "").strip()
+    # Reasoning models spend output tokens on thinking BEFORE the answer, so
+    # this must leave room for both; a cut-off reply is broken JSON.
+    llm_max_tokens: int = int(os.getenv("LLM_MAX_TOKENS", "4096"))
+    # Optional settings: left EMPTY they are not sent at all, because some
+    # models reject them. Temperature is deliberately not 0: at 0, "retry
+    # without feedback" would repeat the same answer (see paper notes).
+    llm_temperature: Optional[float] = _optional_float(os.getenv("LLM_TEMPERATURE", "0.7"))
+    llm_seed: Optional[int] = _optional_int(os.getenv("LLM_SEED", ""))
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "").strip().lower()
+    # Max time for one request, and how many times to retry a rate limit,
+    # timeout or provider error before giving up.
+    llm_timeout_s: float = float(os.getenv("LLM_TIMEOUT_S", "60"))
+    llm_max_retries: int = int(os.getenv("LLM_MAX_RETRIES", "3"))
 
 
 
